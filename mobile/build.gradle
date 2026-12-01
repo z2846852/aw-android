@@ -12,7 +12,7 @@ android {
 
         // Keep versionName committed in source so tagged builds and F-Droid agree.
         // Tag workflows verify it matches refs/tags/v* instead of rewriting the checkout.
-        versionName project.findProperty('personalVersionCode') ? '0.14.4b1-personal.' + project.property('personalVersionCode') : '0.14.4b1'
+        versionName (project.findProperty('personalVersionCode') ? '0.14.4b1-personal.' + project.property('personalVersionCode') : '0.14.4b1')
 
         // Set in CI by `bundle exec fastlane update_version`
         versionCode (project.findProperty('personalVersionCode') ?: '49').toString().toInteger()

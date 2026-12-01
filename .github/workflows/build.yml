@@ -20,16 +20,14 @@ jobs:
   preflight:
     runs-on: ubuntu-24.04
     steps:
-      - name: Check required secrets
+      - name: Check private My Kit read token
         env:
           MYKIT_READ_TOKEN: ${{ secrets.MYKIT_READ_TOKEN }}
-          AW_SIGNING_KEY_B64: ${{ secrets.AW_SIGNING_KEY_B64 }}
-          AW_SIGNING_PASSWORD: ${{ secrets.AW_SIGNING_PASSWORD }}
-          AW_SIGNING_CERT_SHA256: ${{ secrets.AW_SIGNING_CERT_SHA256 }}
         run: |
-          for name in MYKIT_READ_TOKEN AW_SIGNING_KEY_B64 AW_SIGNING_PASSWORD AW_SIGNING_CERT_SHA256; do
-            if [[ -z "${!name}" ]]; then echo "::error::Missing secret $name; run scripts/setup-personal-release.sh"; exit 1; fi
-          done
+          if [[ -z "$MYKIT_READ_TOKEN" ]]; then
+            echo "::error::Missing MYKIT_READ_TOKEN; run scripts/setup-personal-release.sh"
+            exit 1
+          fi
 
   build-rust:
     needs: preflight
@@ -86,7 +84,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: z2846852/mykit
-          ref: ddf37fc345b917bff27d4bc4fc080c6f07f2aef6
+          ref: 6d7fc5a52551b5d72ee53e6e8211da42c205c6ed
           token: ${{ secrets.MYKIT_READ_TOKEN }}
           path: vendor/mykit
           persist-credentials: false
@@ -122,15 +120,14 @@ jobs:
           if-no-files-found: ignore
       - name: Sign and verify APK
         env:
-          AW_SIGNING_KEY_B64: ${{ secrets.AW_SIGNING_KEY_B64 }}
-          AW_SIGNING_PASSWORD: ${{ secrets.AW_SIGNING_PASSWORD }}
-          AW_SIGNING_CERT_SHA256: ${{ secrets.AW_SIGNING_CERT_SHA256 }}
+          AW_SIGNING_PASSWORD: activitywatch-public-dev
+          AW_SIGNING_CERT_SHA256: '3f8d053cde56e7f5d71423e61727a3353ba8e7142d1bc58a26e9f2ebfeee0c76'
         run: |
           set -euo pipefail
           umask 077
           KEY="$RUNNER_TEMP/activitywatch-signing.p12"
           trap 'rm -f "$KEY"' EXIT
-          printf '%s' "$AW_SIGNING_KEY_B64" | base64 -d > "$KEY"
+          base64 -d signing/aw-public-development.p12.b64 > "$KEY"
           APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -1)"
           test -x "$APKSIGNER"
           mkdir -p dist
