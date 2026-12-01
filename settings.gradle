@@ -3,7 +3,7 @@ plugins {
 }
 include ':mobile'
 include ':mykit'
-project(':mykit').projectDir = file('vendor/mykit/mykit')
+project(':mykit').projectDir = file('components/mykit')
 if (!project(':mykit').projectDir.isDirectory()) {
-    throw new GradleException('My Kit source missing. See README: Personal fork builds.')
+    throw new GradleException('Local updater source missing. Restore components/mykit from this repository.')
 }

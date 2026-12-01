@@ -20,14 +20,26 @@ jobs:
   preflight:
     runs-on: ubuntu-24.04
     steps:
-      - name: Check private My Kit read token
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Validate local updater sources and public development signing key
         env:
-          MYKIT_READ_TOKEN: ${{ secrets.MYKIT_READ_TOKEN }}
+          AW_SIGNING_PASSWORD: activitywatch-public-dev
+          AW_SIGNING_CERT_SHA256: '49883722d4f40e7018ec7ee220f601823fbdaa543e2d99f99ff7d2d4cae16267'
         run: |
-          if [[ -z "$MYKIT_READ_TOKEN" ]]; then
-            echo "::error::Missing MYKIT_READ_TOKEN; run scripts/setup-personal-release.sh"
-            exit 1
-          fi
+          set -euo pipefail
+          test -f components/mykit/build.gradle
+          test -f scripts/apk_delta.py
+          python3 -m py_compile scripts/apk_delta.py
+          KEY="$RUNNER_TEMP/activitywatch-preflight.p12"
+          trap 'rm -f "$KEY"' EXIT
+          base64 -d signing/aw-public-development.p12.b64 > "$KEY"
+          keytool -list -keystore "$KEY" -storetype PKCS12 -storepass:env AW_SIGNING_PASSWORD -alias activitywatch
+          CERT=$(keytool -exportcert -keystore "$KEY" -storetype PKCS12 -storepass:env AW_SIGNING_PASSWORD -alias activitywatch | sha256sum | cut -d' ' -f1)
+          test "$CERT" = "$AW_SIGNING_CERT_SHA256"
 
   build-rust:
     needs: preflight
@@ -80,14 +92,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
-      - name: Checkout pinned private My Kit
-        uses: actions/checkout@v4
-        with:
-          repository: z2846852/mykit
-          ref: 6d7fc5a52551b5d72ee53e6e8211da42c205c6ed
-          token: ${{ secrets.MYKIT_READ_TOKEN }}
-          path: vendor/mykit
-          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -110,7 +114,7 @@ jobs:
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           echo "TAG=personal-v1.$VERSION_CODE" >> "$GITHUB_ENV"
       - name: Build release and run unit tests
-        run: ./gradlew :mobile:assembleStandardRelease :mobile:testStandardDebugUnitTest -PpersonalVersionCode="$VERSION_CODE" --stacktrace
+        run: ./gradlew :mobile:assembleStandardRelease :mobile:testStandardDebugUnitTest :mykit:testDebugUnitTest -PpersonalVersionCode="$VERSION_CODE" --stacktrace
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -121,7 +125,7 @@ jobs:
       - name: Sign and verify APK
         env:
           AW_SIGNING_PASSWORD: activitywatch-public-dev
-          AW_SIGNING_CERT_SHA256: '3f8d053cde56e7f5d71423e61727a3353ba8e7142d1bc58a26e9f2ebfeee0c76'
+          AW_SIGNING_CERT_SHA256: '49883722d4f40e7018ec7ee220f601823fbdaa543e2d99f99ff7d2d4cae16267'
         run: |
           set -euo pipefail
           umask 077
@@ -160,7 +164,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          python3 vendor/mykit/scripts/apk_delta.py --target dist/ActivityWatch-personal.apk \
+          python3 scripts/apk_delta.py --target dist/ActivityWatch-personal.apk \
             --version "$VERSION_CODE" --output dist --max-versions 3 \
             --tag-prefix personal-v1. --apk-asset ActivityWatch-personal.apk \
             --manifest-asset ActivityWatch-updates.json
