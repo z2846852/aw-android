@@ -2,3 +2,8 @@ plugins {
     id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
 }
 include ':mobile'
+include ':mykit'
+project(':mykit').projectDir = file('vendor/mykit/mykit')
+if (!project(':mykit').projectDir.isDirectory()) {
+    throw new GradleException('My Kit source missing. See README: Personal fork builds.')
+}

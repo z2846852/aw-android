@@ -12,10 +12,10 @@ android {
 
         // Keep versionName committed in source so tagged builds and F-Droid agree.
         // Tag workflows verify it matches refs/tags/v* instead of rewriting the checkout.
-        versionName '0.14.4b1'
+        versionName project.findProperty('personalVersionCode') ? '0.14.4b1-personal.' + project.property('personalVersionCode') : '0.14.4b1'
 
         // Set in CI by `bundle exec fastlane update_version`
-        versionCode 49
+        versionCode (project.findProperty('personalVersionCode') ?: '49').toString().toInteger()
 
         // Default server port; overridden per product flavor below. Threaded
         // through BuildConfig so a "research" build can run side by side with
@@ -50,6 +50,9 @@ android {
     }
     buildTypes {
         release {
+            // Keep the initial personal APK's application ID; do not change between releases.
+            applicationIdSuffix '.debug'
+            ndk { abiFilters 'arm64-v8a', 'x86_64' }
             // Run R8: Play flags releases whose DEX optimization is below
             // its threshold ("Bad behavior -> DEX code optimization", #268).
             // Keep rules for everything reached by name at runtime (JNI,
@@ -126,6 +129,7 @@ android {
 }
 
 dependencies {
+    implementation project(':mykit')
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
 
     implementation fileTree(dir: 'libs', include: ['*.jar'])

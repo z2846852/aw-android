@@ -10,14 +10,29 @@ permissions:
 
 concurrency:
   group: personal-apk-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   NDK_VERSION: '28.2.13676358'
-  RELEASE: 'false'
+  RELEASE: 'true'
 
 jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check required secrets
+        env:
+          MYKIT_READ_TOKEN: ${{ secrets.MYKIT_READ_TOKEN }}
+          AW_SIGNING_KEY_B64: ${{ secrets.AW_SIGNING_KEY_B64 }}
+          AW_SIGNING_PASSWORD: ${{ secrets.AW_SIGNING_PASSWORD }}
+          AW_SIGNING_CERT_SHA256: ${{ secrets.AW_SIGNING_CERT_SHA256 }}
+        run: |
+          for name in MYKIT_READ_TOKEN AW_SIGNING_KEY_B64 AW_SIGNING_PASSWORD AW_SIGNING_CERT_SHA256; do
+            if [[ -z "${!name}" ]]; then echo "::error::Missing secret $name; run scripts/setup-personal-release.sh"; exit 1; fi
+          done
+
   build-rust:
+    needs: preflight
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -45,13 +60,13 @@ jobs:
         run: make aw-server-rust
       - name: Validate native libraries
         run: python3 scripts/check-jnilibs.py
-      - name: Stage debug APK ABIs
+      - name: Stage APK ABIs
         run: |
           mkdir -p native-artifact
           cp -aL mobile/src/main/jniLibs/arm64-v8a mobile/src/main/jniLibs/x86_64 native-artifact/
       - uses: actions/upload-artifact@v4
         with:
-          name: jniLibs-debug
+          name: jniLibs-personal
           path: native-artifact/
           if-no-files-found: error
           retention-days: 3
@@ -61,10 +76,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     needs: build-rust
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Checkout pinned private My Kit
+        uses: actions/checkout@v4
+        with:
+          repository: z2846852/mykit
+          ref: ddf37fc345b917bff27d4bc4fc080c6f07f2aef6
+          token: ${{ secrets.MYKIT_READ_TOKEN }}
+          path: vendor/mykit
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -79,26 +104,15 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
-          name: jniLibs-debug
+          name: jniLibs-personal
           path: mobile/src/main/jniLibs/
-      - name: Build installable debug APK
-        run: ./gradlew :mobile:assembleStandardDebug --stacktrace
-      - name: Verify and stage APK
+      - name: Set monotonic release version
         run: |
-          mkdir -p dist
-          cp mobile/build/outputs/apk/standard/debug/mobile-standard-debug.apk dist/activitywatch-personal-debug.apk
-          APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -1)"
-          test -n "$APKSIGNER"
-          "$APKSIGNER" verify --verbose dist/activitywatch-personal-debug.apk
-          (cd dist && sha256sum activitywatch-personal-debug.apk > SHA256SUMS.txt)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ActivityWatch-personal-APK
-          path: dist/
-          if-no-files-found: error
-          retention-days: 30
-      - name: Run unit tests
-        run: ./gradlew :mobile:testStandardDebugUnitTest --stacktrace
+          VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+          echo "TAG=personal-v1.$VERSION_CODE" >> "$GITHUB_ENV"
+      - name: Build release and run unit tests
+        run: ./gradlew :mobile:assembleStandardRelease :mobile:testStandardDebugUnitTest -PpersonalVersionCode="$VERSION_CODE" --stacktrace
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -106,3 +120,63 @@ jobs:
           name: unit-test-results
           path: mobile/build/test-results/testStandardDebugUnitTest/
           if-no-files-found: ignore
+      - name: Sign and verify APK
+        env:
+          AW_SIGNING_KEY_B64: ${{ secrets.AW_SIGNING_KEY_B64 }}
+          AW_SIGNING_PASSWORD: ${{ secrets.AW_SIGNING_PASSWORD }}
+          AW_SIGNING_CERT_SHA256: ${{ secrets.AW_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          KEY="$RUNNER_TEMP/activitywatch-signing.p12"
+          trap 'rm -f "$KEY"' EXIT
+          printf '%s' "$AW_SIGNING_KEY_B64" | base64 -d > "$KEY"
+          APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -1)"
+          test -x "$APKSIGNER"
+          mkdir -p dist
+          "$APKSIGNER" sign --ks "$KEY" --ks-type PKCS12 --ks-key-alias activitywatch \
+            --ks-pass env:AW_SIGNING_PASSWORD --key-pass env:AW_SIGNING_PASSWORD \
+            --out dist/ActivityWatch-personal.apk \
+            mobile/build/outputs/apk/standard/release/mobile-standard-release-unsigned.apk
+          "$APKSIGNER" verify --verbose --print-certs dist/ActivityWatch-personal.apk > "$RUNNER_TEMP/apk-certs.txt"
+          CERT=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-certs.txt")
+          test "$CERT" = "$AW_SIGNING_CERT_SHA256" || { echo "::error::Unexpected signing certificate"; exit 1; }
+          echo "SIGNER_SHA256=$CERT" >> "$GITHUB_ENV"
+          (cd dist && sha256sum ActivityWatch-personal.apk > SHA256SUMS.txt)
+      - name: Check previous release signing and version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          latest=$(gh release list --limit 80 --json tagName,isDraft,isPrerelease --jq '[.[] | select(.isDraft == false and .isPrerelease == false) | .tagName | select(test("^personal-v1\\.[0-9]+$")) | sub("^personal-v1\\."; "") | tonumber] | max // 0')
+          if (( latest >= VERSION_CODE )); then echo "::error::Version already released or newer version exists; trigger a new run"; exit 1; fi
+          if (( latest > 0 )); then
+            mkdir -p "$RUNNER_TEMP/previous-apk"
+            gh release download "personal-v1.$latest" --pattern ActivityWatch-personal.apk --dir "$RUNNER_TEMP/previous-apk"
+            APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -1)"
+            oldcert=$("$APKSIGNER" verify --print-certs "$RUNNER_TEMP/previous-apk/ActivityWatch-personal.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+            test "$oldcert" = "$SIGNER_SHA256" || { echo "::error::Signing identity changed from previous release"; exit 1; }
+          fi
+      - name: Generate and verify differential update assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          python3 vendor/mykit/scripts/apk_delta.py --target dist/ActivityWatch-personal.apk \
+            --version "$VERSION_CODE" --output dist --max-versions 3 \
+            --tag-prefix personal-v1. --apk-asset ActivityWatch-personal.apk \
+            --manifest-asset ActivityWatch-updates.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ActivityWatch-personal-APK
+          path: dist/
+          if-no-files-found: error
+      - name: Publish verified APK and differential assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --latest \
+            --title "ActivityWatch Personal $VERSION_CODE" \
+            --notes "Fixed-signature personal APK. Compatible updates retain app data. First stable-signature release cannot replace an earlier differently signed debug APK."

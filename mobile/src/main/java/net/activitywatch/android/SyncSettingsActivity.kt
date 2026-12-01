@@ -114,6 +114,16 @@ internal fun formatSyncDetail(status: SyncStatus, isPushOnlyDevice: Boolean = fa
 }
 
 class SyncSettingsActivity : AppCompatActivity() {
+    private val updater by lazy {
+        com.z2846852.mykit.UpdateManager(this, com.z2846852.mykit.UpdateConfig(
+            repository = "z2846852/aw-android",
+            tagPrefix = "personal-v1.",
+            apkAsset = "ActivityWatch-personal.apk",
+            manifestAsset = "ActivityWatch-updates.json",
+            requiresToken = false
+        ))
+    }
+
 
     private lateinit var prefs: AWPreferences
 
@@ -197,6 +207,7 @@ class SyncSettingsActivity : AppCompatActivity() {
         applyPersistedWebUiNightMode()
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_sync_settings)
+        findViewById<Button>(R.id.btn_check_personal_updates).setOnClickListener { updater.menu() }
         applySafeWindowInsets(followNightMode = true)
 
         supportActionBar?.apply {

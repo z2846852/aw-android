@@ -116,6 +116,18 @@ For more info, check out the main [ActivityWatch repo](https://github.com/Activi
 
 ## Personal fork builds
 
-The `Build personal APK` workflow runs on pushes to `master` and can also be started manually from the Actions tab. It builds the Rust server and embedded Web UI, packages the standard Android debug variant, verifies APK signing, and runs JVM unit tests. Download `ActivityWatch-personal-APK` from the workflow run's artifacts; the ZIP contains the APK and its SHA-256 checksum.
+[Download the latest personal APK](https://github.com/z2846852/aw-android/releases/latest/download/ActivityWatch-personal.apk) · [Releases](https://github.com/z2846852/aw-android/releases) · [CI](https://github.com/z2846852/aw-android/actions/workflows/build.yml)
 
-The initial build uses the upstream debug application ID (`net.activitywatch.android.debug`) and an ephemeral CI debug signing key. It can coexist with the official standard release, but updating across independently signed builds may require uninstalling the previous debug app. A persistent signing key and differential updates are not configured yet. No Google Play deployment is performed by the personal build workflow.
+After the first signed release is installed, open the app menu → Sync Settings → 检查并更新 / Check for updates. The shared My Kit updater downloads a matching differential patch first, reconstructs the original signed APK, verifies hash, package, version and signer, and asks Android to install it. If no suitable patch exists, it downloads the full APK. Public releases do not require a phone-side token.
+
+The initial release from this workflow uses the same package ID (`net.activitywatch.android.debug`) as the first personal debug build, but the first debug build used an ephemeral key that was not saved. Android rejects an update signed by a different certificate. Do NOT uninstall your existing app until data has been backed up and a migration/restore has been verified. Subsequent releases must reuse the same signing key; version codes are 1000 + workflow run number.
+
+### One-time CI configuration
+
+Run `bash scripts/setup-personal-release.sh` locally on a machine with GitHub CLI (`gh auth login`), JDK/keytool and OpenSSL. It generates a unique persistent key and password locally (outside the repository), sets the signing secrets, asks for a fine-grained read-only Contents PAT for the private My Kit repository, and triggers the build. Keep a secure backup of the key and password. The APK signing secrets are never committed. Do not rotate the key.
+
+Alternatively, set the following repository Actions secrets manually: `AW_SIGNING_KEY_B64` (PKCS12), `AW_SIGNING_PASSWORD`, `AW_SIGNING_CERT_SHA256` (lowercase SHA-256 of the DER certificate), and `MYKIT_READ_TOKEN` (read-only private My Kit access). The key alias must be `activitywatch`. The workflow fails before compiling if any secret is missing.
+
+My Kit is pinned to commit `ddf37fc345b917bff27d4bc4fc080c6f07f2aef6`. For local builds, clone the private repository into `vendor/mykit` and check out that commit. Public fork does not vendor private source or credentials.
+
+The personal CI compiles Rust and the embedded Web UI, packages a non-debuggable release APK, tests the debug variant, verifies the signing certificate against both the configured fingerprint and the previous release, generates byte-exact delta assets and publishes to GitHub Releases only. First stable-signature release has no matching previous release, so it is a full APK. No Play Store deployment. Do not use upstream Release/Rollout workflows for this fork.

@@ -49,4 +49,5 @@
     <string name="settings_screen_unavailable">This settings screen is not available on this device. Open Settings manually to grant the permission.</string>
     <string name="export_saved">Saved %1$s</string>
     <string name="export_save_failed">Could not save export</string>
+    <string name="check_personal_updates">检查并更新 / Check for updates</string>
 </resources>
