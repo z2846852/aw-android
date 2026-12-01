@@ -113,3 +113,9 @@ case-variant like `-Research` is also refused).
 ## More info
 
 For more info, check out the main [ActivityWatch repo](https://github.com/ActivityWatch/activitywatch).
+
+## Personal fork builds
+
+The `Build personal APK` workflow runs on pushes to `master` and can also be started manually from the Actions tab. It builds the Rust server and embedded Web UI, packages the standard Android debug variant, verifies APK signing, and runs JVM unit tests. Download `ActivityWatch-personal-APK` from the workflow run's artifacts; the ZIP contains the APK and its SHA-256 checksum.
+
+The initial build uses the upstream debug application ID (`net.activitywatch.android.debug`) and an ephemeral CI debug signing key. It can coexist with the official standard release, but updating across independently signed builds may require uninstalling the previous debug app. A persistent signing key and differential updates are not configured yet. No Google Play deployment is performed by the personal build workflow.
