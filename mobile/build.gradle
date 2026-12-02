@@ -15,7 +15,7 @@ android {
         versionName (project.findProperty('personalVersionCode') ? '0.14.4b1-personal.' + project.property('personalVersionCode') : '0.14.4b1')
 
         // Set in CI by `bundle exec fastlane update_version`
-        versionCode (project.findProperty('personalVersionCode') ?: '49').toString().toInteger()
+        versionCode = (project.findProperty('personalVersionCode') ?: '49').toString().toInteger()
 
         // Default server port; overridden per product flavor below. Threaded
         // through BuildConfig so a "research" build can run side by side with

@@ -132,3 +132,6 @@ Trigger Build personal APK on master. CI builds Rust, Android and embedded Web U
 
 ## 统一检查并更新
 遵循 [My Kit 更新体验规范](https://github.com/z2846852/mykit/blob/b275855f62c232a0017f39272248f9a338afa4e0/docs/update-ux.md)。本次同步 UpdateManager 单击入口及下载进度逻辑（仅更新器文件，不代表整个 SDK 快照已更新）。点击即检查、匹配差分、下载、校验并进入系统安装，不再先打开确认菜单。PAT 缺失才要求设置；Android 系统安装确认保留。当前仓库的签名、版本、附件名和原有协议不变。
+
+### MyKit 更新器同步
+更新器固定到 MyKit 6b4d60d5（见 mykit-update.lock.json）。点击检查最新发布，匹配目标哈希才复用缓存；首次授权安装来源后自动继续安装。原签名、版本和差分协议不变。保留宿主原有兼容差异。

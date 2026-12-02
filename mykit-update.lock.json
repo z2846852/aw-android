@@ -1,0 +1,7 @@
+{
+  "source": "z2846852/mykit",
+  "commit": "6b4d60d509a3d181f7bf01b06dfefb265d046656",
+  "sourcePath": "mykit/src/main/java/com/z2846852/mykit/UpdateManager.kt",
+  "destination": "components/mykit/src/main/java/com/z2846852/mykit/UpdateManager.kt",
+  "mode": "host-adapted"
+}
