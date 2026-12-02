@@ -139,9 +139,14 @@ jobs:
             --ks-pass env:AW_SIGNING_PASSWORD --key-pass env:AW_SIGNING_PASSWORD \
             --out dist/ActivityWatch-personal.apk \
             mobile/build/outputs/apk/standard/release/mobile-standard-release-unsigned.apk
-          "$APKSIGNER" verify --verbose --print-certs dist/ActivityWatch-personal.apk > "$RUNNER_TEMP/apk-certs.txt"
-          CERT=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/apk-certs.txt")
-          test "$CERT" = "$AW_SIGNING_CERT_SHA256" || { echo "::error::Unexpected signing certificate"; exit 1; }
+          # Verify the APK cryptographically before comparing its signer identity.
+          # apksigner output can vary in whitespace, case and digest formatting.
+          "$APKSIGNER" verify --print-certs dist/ActivityWatch-personal.apk | tee "$RUNNER_TEMP/apk-certs.txt"
+          CERT=$(awk 'tolower($0) ~ /^[[:space:]]*signer #[0-9]+ certificate sha-256 digest[[:space:]]*:/ { sub(/^[^:]*:/, ""); gsub(/[^[:xdigit:]]/, ""); print tolower($0) }' "$RUNNER_TEMP/apk-certs.txt")
+          if [[ ! "$CERT" =~ ^[0-9a-f]{64}$ || "$CERT" != "$AW_SIGNING_CERT_SHA256" ]]; then
+            echo "::error::Unexpected signing certificate: expected $AW_SIGNING_CERT_SHA256; actual ${CERT:-<missing>}"
+            exit 1
+          fi
           echo "SIGNER_SHA256=$CERT" >> "$GITHUB_ENV"
           (cd dist && sha256sum ActivityWatch-personal.apk > SHA256SUMS.txt)
       - name: Check previous release signing and version
@@ -156,8 +161,9 @@ jobs:
             mkdir -p "$RUNNER_TEMP/previous-apk"
             gh release download "personal-v1.$latest" --pattern ActivityWatch-personal.apk --dir "$RUNNER_TEMP/previous-apk"
             APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -1)"
-            oldcert=$("$APKSIGNER" verify --print-certs "$RUNNER_TEMP/previous-apk/ActivityWatch-personal.apk" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
-            test "$oldcert" = "$SIGNER_SHA256" || { echo "::error::Signing identity changed from previous release"; exit 1; }
+            "$APKSIGNER" verify --print-certs "$RUNNER_TEMP/previous-apk/ActivityWatch-personal.apk" | tee "$RUNNER_TEMP/previous-apk-certs.txt"
+            oldcert=$(awk 'tolower($0) ~ /^[[:space:]]*signer #[0-9]+ certificate sha-256 digest[[:space:]]*:/ { sub(/^[^:]*:/, ""); gsub(/[^[:xdigit:]]/, ""); print tolower($0) }' "$RUNNER_TEMP/previous-apk-certs.txt")
+            [[ "$oldcert" =~ ^[0-9a-f]{64}$ && "$oldcert" = "$SIGNER_SHA256" ]] || { echo "::error::Signing identity changed from previous release: expected $SIGNER_SHA256; actual ${oldcert:-<missing>}"; exit 1; }
           fi
       - name: Generate and verify differential update assets
         env:
