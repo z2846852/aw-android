@@ -142,7 +142,7 @@ jobs:
           # Verify the APK cryptographically before comparing its signer identity.
           # apksigner output can vary in whitespace, case and digest formatting.
           "$APKSIGNER" verify --print-certs dist/ActivityWatch-personal.apk | tee "$RUNNER_TEMP/apk-certs.txt"
-          CERT=$(awk 'tolower($0) ~ /^[[:space:]]*signer #[0-9]+ certificate sha-256 digest[[:space:]]*:/ { sub(/^[^:]*:/, ""); gsub(/[^[:xdigit:]]/, ""); print tolower($0) }' "$RUNNER_TEMP/apk-certs.txt")
+          CERT=$(awk 'tolower($0) ~ /^[[:space:]]*(signer #[0-9]+[[:space:]]+|v[0-9]+([.][0-9]+)*[[:space:]]+signer:[[:space:]]*)certificate sha-256 digest[[:space:]]*:/ { sub(/^.*[Dd][Ii][Gg][Ee][Ss][Tt][[:space:]]*:[[:space:]]*/, ""); gsub(/[[:space:]:]/, ""); print tolower($0) }' "$RUNNER_TEMP/apk-certs.txt" | sort -u)
           if [[ ! "$CERT" =~ ^[0-9a-f]{64}$ || "$CERT" != "$AW_SIGNING_CERT_SHA256" ]]; then
             echo "::error::Unexpected signing certificate: expected $AW_SIGNING_CERT_SHA256; actual ${CERT:-<missing>}"
             exit 1
@@ -162,7 +162,7 @@ jobs:
             gh release download "personal-v1.$latest" --pattern ActivityWatch-personal.apk --dir "$RUNNER_TEMP/previous-apk"
             APKSIGNER="$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner | sort -V | tail -1)"
             "$APKSIGNER" verify --print-certs "$RUNNER_TEMP/previous-apk/ActivityWatch-personal.apk" | tee "$RUNNER_TEMP/previous-apk-certs.txt"
-            oldcert=$(awk 'tolower($0) ~ /^[[:space:]]*signer #[0-9]+ certificate sha-256 digest[[:space:]]*:/ { sub(/^[^:]*:/, ""); gsub(/[^[:xdigit:]]/, ""); print tolower($0) }' "$RUNNER_TEMP/previous-apk-certs.txt")
+            oldcert=$(awk 'tolower($0) ~ /^[[:space:]]*(signer #[0-9]+[[:space:]]+|v[0-9]+([.][0-9]+)*[[:space:]]+signer:[[:space:]]*)certificate sha-256 digest[[:space:]]*:/ { sub(/^.*[Dd][Ii][Gg][Ee][Ss][Tt][[:space:]]*:[[:space:]]*/, ""); gsub(/[[:space:]:]/, ""); print tolower($0) }' "$RUNNER_TEMP/previous-apk-certs.txt" | sort -u)
             [[ "$oldcert" =~ ^[0-9a-f]{64}$ && "$oldcert" = "$SIGNER_SHA256" ]] || { echo "::error::Signing identity changed from previous release: expected $SIGNER_SHA256; actual ${oldcert:-<missing>}"; exit 1; }
           fi
       - name: Generate and verify differential update assets
