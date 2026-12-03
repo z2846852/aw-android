@@ -135,3 +135,5 @@ Trigger Build personal APK on master. CI builds Rust, Android and embedded Web U
 
 ### MyKit 更新器同步
 更新器固定到 MyKit 6b4d60d5（见 mykit-update.lock.json）。点击检查最新发布，匹配目标哈希才复用缓存；首次授权安装来源后自动继续安装。原签名、版本和差分协议不变。保留宿主原有兼容差异。
+
+公共组件依赖：[MyKit 快照同步规范](https://github.com/z2846852/mykit/blob/main/docs/snapshot-sync.md)。在 My Dev 的 Kit 页面查看当前组件状态。
