@@ -43,15 +43,23 @@ class UpdateManager(private val activity: android.app.Activity, private val conf
     private var panel:AlertDialog?=null
     private var label:TextView?=null
     private var details:TextView?=null
+    private var versionInfo:TextView?=null
     private var bar:ProgressBar?=null
     private fun size(n:Long)=Formatter.formatShortFileSize(activity,n)
-    init {
-        val current=currentName
-        val previous=prefs.getString("observed_version",null)
-        if(previous!=current)prefs.edit().putString("previous_version",previous).putString("observed_version",current).apply()
+    init { recordInstalledVersion() }
+    /** Call on host startup, including launches that do not open the updater. */
+    fun recordInstalledVersion() {
+        val state=InstalledVersionHistory.observe(currentName,prefs.getString("observed_version",null),prefs.getString("previous_version",null))
+        if(prefs.getString("observed_version",null)!=state.current || prefs.getString("previous_version",null)!=state.previous)
+            prefs.edit().putString("observed_version",state.current).putString("previous_version",state.previous).commit()
+    }
+    fun versionSummary():String {
+        recordInstalledVersion()
+        return InstalledVersionHistory.summary(currentName,prefs.getString("previous_version",null))
     }
     private fun render(){
         panel?.setTitle("检查并更新 · "+currentName+(if(target.isEmpty())"" else " → "+target))
+        versionInfo?.text=versionSummary()
         label?.text=state.label
         val t=state
         bar?.isIndeterminate=t.total<=0
@@ -72,13 +80,14 @@ class UpdateManager(private val activity: android.app.Activity, private val conf
             val pad=(20*resources.displayMetrics.density).toInt()
             setPadding(pad,pad/2,pad,pad/2)
         }
+        versionInfo=TextView(activity).also{box.addView(it)}
         label=TextView(activity).also{box.addView(it)}
         bar=ProgressBar(activity,null,android.R.attr.progressBarStyleHorizontal).apply{max=1000}.also{box.addView(it)}
         details=TextView(activity).also{box.addView(it)}
         panel=AlertDialog.Builder(activity).setView(box).create()
         panel?.show();render()
     }
-    private fun closeProgress(){panel?.dismiss();panel=null;label=null;bar=null;details=null}
+    private fun closeProgress(){panel?.dismiss();panel=null;label=null;bar=null;details=null;versionInfo=null}
 
     
     private val installPrefs=activity.getSharedPreferences("mykit-install",0)
@@ -90,6 +99,7 @@ class UpdateManager(private val activity: android.app.Activity, private val conf
     /** One user tap authorizes the entire check/download/verify flow; Android owns install confirmation. */
     fun menu() = checkAndUpdate()
     fun checkAndUpdate() {
+        recordInstalledVersion()
         if(running){showProgress();return}
         if(config.requiresToken&&!hasToken()){configure(true);return}
         // Always check the latest published target. A cached APK is reused only after matching its hash.
@@ -217,35 +227,60 @@ class UpdateManager(private val activity: android.app.Activity, private val conf
             var failure:String?=null
             var upToDate=false
             try{
-                val pat=token();require(!config.requiresToken || pat.isNotBlank()){"请配置 PAT"};dir.mkdirs()
-                val meta=File(dir,"release.json");download(repo+"/releases/latest",pat,false,meta,2_000_000)
-                val release=JSONObject(meta.readText())
-                val version=config.parseVersion(release.getString("tag_name"))
-                activity.runOnUiThread{target=config.tagPrefix+version;render()}
-                if(version.toLong()<=currentVersion){upToDate=true;return@thread}
-                val assets=release.getJSONArray("assets")
-                fun asset(name:String):JSONObject{
+                val pat=if(config.requiresToken)token() else runCatching{token()}.getOrDefault("")
+                require(!config.requiresToken || pat.isNotBlank()){"请配置 PAT"};dir.mkdirs()
+                val mf=File(dir,"manifest.json")
+                var release:JSONObject?=null
+                fun loadRelease(relative:String):JSONObject=client.getJson(relative,pat)
+                fun asset(r:JSONObject,name:String):JSONObject{
+                    val assets=r.getJSONArray("assets")
                     for(i in 0 until assets.length()){val a=assets.getJSONObject(i);if(a.getString("name")==name)return a}
                     error("Release 缺少 "+name)
                 }
-                fun address(a:JSONObject):String = if(config.requiresToken) repo+"/releases/assets/"+a.getLong("id")+"?download=1" else a.getString("browser_download_url")
-                fun fetchAsset(name:String,file:File,expected:Long,hash:String,desc:String){
-                    stage=desc
-                    val a=asset(name)
+                fun address(a:JSONObject)=repo+"/releases/assets/"+a.getLong("id")+"?download=1"
+                fun verifyAsset(a:JSONObject,expected:Long,hash:String){
                     require(a.getLong("size")==expected){"Release 与更新索引大小不一致"}
                     val digest=a.optString("digest").removePrefix("sha256:")
                     if(digest.matches(Regex("[a-f0-9]{64}")))require(digest==hash){"Release 与索引 SHA256 不一致"}
-                    downloadAsset(address(a),pat,file,expected,hash,desc)
                 }
                 stage="获取差分索引";report(Transfer(stage))
-                val mf=File(dir,"manifest.json")
-                val ma=asset(config.manifestAsset)
-                download(address(ma),pat,true,mf,1_000_000)
-                require(mf.length()==ma.getLong("size")){"索引长度不一致"}
-                val md=ma.optString("digest").removePrefix("sha256:")
-                if(md.matches(Regex("[a-f0-9]{64}")))require(ApkDeltaPatch.sha256(mf)==md){"索引 SHA256 不一致"}
+                val version=config.resolveRelease(
+                    direct={
+                        download(config.latestManifestUrl(),"",true,mf,1_000_000)
+                        val m=JSONObject(mf.readText())
+                        config.validateManifest(m.getInt("schema"),m.getInt("target_version_code"),m.getString("apk_asset"))
+                    },
+                    api={
+                        val r=loadRelease("/releases/latest")
+                        val v=config.parseVersion(r.getString("tag_name"))
+                        release=r
+                        if(v.toLong()>currentVersion){
+                            val ma=asset(r,config.manifestAsset)
+                            download(address(ma),pat,true,mf,1_000_000)
+                            verifyAsset(ma,mf.length(),ApkDeltaPatch.sha256(mf))
+                        }
+                        v
+                    }
+                )
+                activity.runOnUiThread{target=config.tagPrefix+version;render()}
+                if(version.toLong()<=currentVersion){upToDate=true;return@thread}
                 val m=JSONObject(mf.readText())
-                require(m.getInt("schema")==1 && m.getInt("target_version_code")==version && m.getString("apk_asset")==config.apkAsset)
+                require(config.validateManifest(m.getInt("schema"),m.getInt("target_version_code"),m.getString("apk_asset"))==version){"Release 与更新索引版本不一致"}
+                fun fetchAsset(name:String,file:File,expected:Long,hash:String,desc:String){
+                    stage=desc
+                    require(name.matches(Regex("[A-Za-z0-9_.-]+")) && name!="." && name!=".."){"资产名称无效"}
+                    config.resolveRelease(
+                        direct={downloadAsset(config.pinnedAssetUrl(version,name),"",file,expected,hash,desc)},
+                        api={
+                            val r=release ?: loadRelease("/releases/tags/"+config.tagPrefix+version).also{
+                                require(config.parseVersion(it.getString("tag_name"))==version){"Release 版本不一致"}
+                                release=it
+                            }
+                            val a=asset(r,name);verifyAsset(a,expected,hash)
+                            downloadAsset(address(a),pat,file,expected,hash,desc)
+                        }
+                    )
+                }
                 val targetHash=m.getString("target_sha256");require(targetHash.matches(Regex("[a-f0-9]{64}")))
                 val targetSize=m.getLong("target_size");require(targetSize in 1..200L*1024*1024)
                 val apk=File(dir,"verified.apk")
@@ -260,7 +295,13 @@ class UpdateManager(private val activity: android.app.Activity, private val conf
                 var reason="没有匹配的差分"
                 if(!used){
                     apk.delete()
-                    for(i in 0 until patches.length()){
+                    // Like Replay, finish an already-started full download instead of restarting a patch.
+                    val fullIdentity=File(full.path+".sha256")
+                    val resumeFull=full.length() in 1..targetSize && runCatching{
+                        fullIdentity.readText()==targetHash+":"+targetSize
+                    }.getOrDefault(false)
+                    if(resumeFull)reason="继续未完成的完整包"
+                    for(i in 0 until (if(resumeFull)0 else patches.length())){
                         val p=patches.getJSONObject(i)
                         if(p.getString("from_sha256")!=oldHash || p.getLong("from_version_code")!=currentVersion)continue
                         val patchSize=p.getLong("bytes")
@@ -292,7 +333,7 @@ class UpdateManager(private val activity: android.app.Activity, private val conf
                 patch.delete();File(patch.path+".sha256").delete()
                 full.delete();File(full.path+".sha256").delete()
             }catch(e:Exception){
-                failure=stage+"：\n"+(e.message?:e.javaClass.simpleName)+"\n请确认手机仍能访问 GitHub。"
+                failure=stage+"：\n"+(e.message?:e.javaClass.simpleName)
             }finally{
                 activity.runOnUiThread{
                     running=false;closeProgress()
@@ -300,7 +341,7 @@ class UpdateManager(private val activity: android.app.Activity, private val conf
                         val next=ready
                         if(next!=null)install(next)
                         else if(upToDate)toast("当前已是最新版")
-                        else if(failure!=null)AlertDialog.Builder(activity).setTitle("更新失败").setMessage(failure).setPositiveButton("重试"){_,_->update()}.setNegativeButton("关闭",null).show()
+                        else if(failure!=null)AlertDialog.Builder(activity).setTitle("更新失败").setMessage(failure).setPositiveButton("重试"){_,_->update()}.setNegativeButton("关闭",null).apply{if(!config.requiresToken)setNeutralButton("浏览器下载"){_,_->activity.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(config.latestApkUrl())))}}.show()
                     }
                 }
             }
@@ -338,6 +379,14 @@ class UpdateManager(private val activity: android.app.Activity, private val conf
             toast("无法打开系统安装权限设置："+(e.message?:""))
         }
     }
+    private fun openSystemInstaller(apk:File){
+        val uri=FileProvider.getUriForFile(activity,activity.packageName+".mykit.updates",apk)
+        val intent=Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        intent.clipData=android.content.ClipData.newRawUri("APK",uri)
+        activity.startActivity(intent)
+    }
+
     private fun install(apk:File){
         if(!activity.packageManager.canRequestPackageInstalls()){
             requestInstallPermission(apk)
@@ -351,12 +400,16 @@ class UpdateManager(private val activity: android.app.Activity, private val conf
             require(pi.packageName==activity.packageName && cert(apk.absolutePath)==cert()){"包名或签名不匹配"}
             val code=if(Build.VERSION.SDK_INT>=28)pi.longVersionCode else pi.versionCode.toLong()
             require(code>currentVersion){"安装包不是更新版本"}
+            // For affected hosts open the system installer directly from the foreground screen.
+            // If the ROM cannot handle it, keep the session route available as a fallback.
+            if(config.preferSystemInstaller&&runCatching{openSystemInstaller(apk)}.isSuccess)return
             val installer=pm.packageInstaller
             val params=PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                 setAppPackageName(activity.packageName)
                 setSize(apk.length())
                 if(Build.VERSION.SDK_INT>=31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
             }
+            recordInstalledVersion()
             sessionId=installer.createSession(params)
             installer.openSession(sessionId).use { session ->
                 session.openWrite("base.apk",0,apk.length()).use { out ->
@@ -376,13 +429,7 @@ class UpdateManager(private val activity: android.app.Activity, private val conf
             installPrefs.edit().putString("last_result",detail).apply()
             AlertDialog.Builder(activity).setTitle("无法提交安装").setMessage(detail).setPositiveButton("确定",null)
                 .setNeutralButton("传统安装"){_,_->
-                    try{
-                        val uri=FileProvider.getUriForFile(activity,activity.packageName+".mykit.updates",apk)
-                        val intent=Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        intent.clipData=android.content.ClipData.newRawUri("APK",uri)
-                        activity.startActivity(intent)
-                    }catch(ex:Exception){toast(ex.message?:"无法打开安装器")}
+                    try{openSystemInstaller(apk)}catch(ex:Exception){toast(ex.message?:"无法打开安装器")}
                 }.show()
         }
     }
@@ -411,4 +458,16 @@ class InstallResultReceiver:BroadcastReceiver(){
         prefs.edit().putString("last_result",result).apply()
         Toast.makeText(context,if(status==PackageInstaller.STATUS_SUCCESS)"安装成功" else "安装失败："+result,Toast.LENGTH_LONG).show()
     }
+}
+
+
+/** Last actually observed installed version, not the previous published release. */
+internal object InstalledVersionHistory {
+    data class State(val current:String,val previous:String?)
+    fun observe(current:String,observed:String?,previous:String?):State {
+        val knownPrevious=previous?.takeIf{it.isNotBlank()&&it!=current}
+        return State(current,if(observed.isNullOrBlank()||observed==current)knownPrevious else observed)
+    }
+    fun summary(current:String,previous:String?):String =
+        "上次版本："+(previous?.takeIf{it.isNotBlank()&&it!=current}?:"未知（尚无本机记录）")+"  ·  当前版本："+current
 }

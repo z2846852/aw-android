@@ -2,6 +2,7 @@ package com.z2846852.mykit
 
 import android.content.Context
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -15,8 +16,8 @@ class GitHubClient(context: Context, repository: String) {
         require(repository.split('/').none { it == "." || it == ".." })
     }
     val repositoryUrl = "https://api.github.com/repos/"+repository
-    class HttpError(val status: Int, val retryAfter: String?) :
-        IOException("GitHub HTTP "+status+when(status){401->"：PAT 无效";403->"：权限不足或限流";404->"：资源不存在或未授权";429->"：请求限流";else->""}+(retryAfter?.let { "; Retry-After="+it } ?: ""))
+    class HttpError(val status: Int, val retryAfter: String?, val rateRemaining:String?=null, val rateReset:String?=null) :
+        IOException("GitHub HTTP "+status+when(status){401->"：PAT 无效";403->"：权限不足或限流";404->"：资源不存在或未授权";429->"：请求限流";else->""}+(retryAfter?.let { "; Retry-After="+it } ?: "")+(rateRemaining?.let{"; API 剩余="+it}?:"")+(rateReset?.let{"; 重置 Unix 时间="+it}?:""))
     fun open(address:String, token:String = "", binary:Boolean = false, from:Long = 0): HttpURLConnection {
         require(from >= 0)
         var url=URL(address)
@@ -49,14 +50,16 @@ class GitHubClient(context: Context, repository: String) {
                 require(!next.isNullOrBlank());url=URL(url,next);return@repeat
             }
             if(status!=200 && !(binary && from>0 && status==206)){
-                val retry=c.getHeaderField("Retry-After");c.disconnect()
-                throw HttpError(status,retry)
+                val retry=c.getHeaderField("Retry-After")
+                val remaining=c.getHeaderField("X-RateLimit-Remaining")
+                val reset=c.getHeaderField("X-RateLimit-Reset");c.disconnect()
+                throw HttpError(status,retry,remaining,reset)
             }
             return c
         }
         error("GitHub redirect limit exceeded")
     }
-    fun getJson(relativePath:String, token:String="", maxBytes:Int=2_000_000): JSONObject {
+    private fun getText(relativePath:String, token:String="", maxBytes:Int=2_000_000): String {
         require(relativePath.isEmpty() || (relativePath.startsWith("/") && !relativePath.startsWith("//")))
         require(maxBytes in 1..16_000_000)
         val c=open(repositoryUrl+relativePath,token)
@@ -70,8 +73,30 @@ class GitHubClient(context: Context, repository: String) {
                     out.write(buffer,0,n)
                 }
             }
-            return JSONObject(out.toString("UTF-8"))
+            return out.toString("UTF-8")
         } finally { c.disconnect() }
+    }
+    fun getJson(relativePath:String, token:String="", maxBytes:Int=2_000_000): JSONObject =
+        JSONObject(getText(relativePath,token,maxBytes))
+    /** Pin a branch or commit when opening history; load older pages explicitly. */
+    fun recentCommits(ref:String, token:String="", page:Int=1): JSONArray {
+        require(ref.isNotBlank() && page>0)
+        val encoded=java.net.URLEncoder.encode(ref,"UTF-8").replace("+","%20")
+        return JSONArray(getText("/commits?sha="+encoded+"&per_page=10&page="+page,token,16_000_000))
+    }
+    data class BlobSizes(val bytesByPath:Map<String,Long>,val truncated:Boolean)
+    /** Metadata only. Missing paths in truncated trees remain unknown. */
+    fun treeBlobSizes(treeSha:String,token:String=""):BlobSizes {
+        require(treeSha.matches(Regex("[0-9a-f]{40}")))
+        val j=getJson("/git/trees/"+treeSha+"?recursive=1",token,16_000_000)
+        val a=j.getJSONArray("tree")
+        val sizes=linkedMapOf<String,Long>()
+        for(i in 0 until a.length()){
+            val e=a.getJSONObject(i)
+            val size=e.optLong("size",-1)
+            if(e.optString("type")=="blob"&&size>=0)sizes[e.getString("path")]=size
+        }
+        return BlobSizes(sizes,j.optBoolean("truncated"))
     }
     fun latestRelease(token:String="")=getJson("/releases/latest",token)
     fun workflowRuns(token:String="", page:Int=1): JSONObject {
