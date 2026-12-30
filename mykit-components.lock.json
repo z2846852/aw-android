@@ -46,6 +46,16 @@
       "source": "mykit/src/main/res/xml/mykit_update_paths.xml",
       "sha": "47278d7765ac37affda44e1f6a982e380a0d9d65",
       "commit": "9394f8b6b4b5a36caf4b3f6bb4f549c9e69edd59"
+    },
+    "scripts/apk_delta.py": {
+      "source": "scripts/apk_delta.py",
+      "sha": "573268ce236355e5aedc7c4fa9d42573d11bbf1a",
+      "commit": "2e6ab86ae218d587241cc0783f304d09b28c0ab7"
+    },
+    "scripts/test_apk_delta.py": {
+      "source": "scripts/test_apk_delta.py",
+      "sha": "8e7c1547fb98449a8a4a8b7ee5f1b0a294f8d56a",
+      "commit": "2e6ab86ae218d587241cc0783f304d09b28c0ab7"
     }
   }
 }
